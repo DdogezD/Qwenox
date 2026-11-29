@@ -6,8 +6,8 @@ performance）优化工作的基线，避免重复调研。所有行号基于当
 （`qwenox.cpp:1-59`）本身是 prefill 优化史（Phase 3a–3f）的索引，改动
 prefill 时请同步更新该注释与本文档。
 
-实测基线（README.md:23）：gfx1151 + 122 GiB 内存，prefill 约
-**600–800 tok/s**；prefill chunk 默认 8192（README.md:72）。
+早期实测基线：gfx1151 + 122 GiB 内存，prefill 约 **600–800 tok/s**，
+当时的默认 prefill chunk 为 8192。后续实测见 [BENCHMARK.md](BENCHMARK.md#measured-performance)。
 
 2026-09-20 复测（start.sh 生产 flags，`amd_iommu=off`，详见 ~/ppbench/BASELINE.md）：
 8K 单 chunk ~963 tok/s，32K ~1086 tok/s。要点：`amd_iommu=off` 带来
@@ -514,8 +514,8 @@ kernel 链演进（头注释 qwenox.cpp:6-15）：
       32K `--ppl` 新旧 ppl_token 加 summary 逐字节一致（32K mean_nll
       4.1262937295）。32K prefill 23.44 → 22.47 s（1398 → 1458 tok/s，+4.3%），
       每个 chunk 提升约 60 tok/s。
-    - Windows 启动器没开 `QWENOX_GEMM_WMMA`（README 已注明，TheRock 下未验证），
-      所以融合在 Windows 上不生效。
+    - 当时的 Windows 启动器没开 `QWENOX_GEMM_WMMA`（TheRock 下未验证），
+      所以该次测试中的融合只在 Linux 上生效。
 
 12. **GDN conv+l2norm 融合（2026-09-28 完成，逐 bit 等价，默认开）**：
     - `k_gdn_conv_l2n_b`（25_kernels_gdn.inc）：一个 wave 负责一个 token 的一个

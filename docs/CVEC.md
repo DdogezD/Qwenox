@@ -8,7 +8,8 @@ qwenox 可以加载 llama.cpp 格式的控制向量 GGUF，在每层 hyper-conne
 （`Qwen3.8-Flash-Next-refusal-projection.gguf`，约 480 KB；参考实现在 Cudila/llama.cpp 的
 `cvec-hooks` 分支）。qwenox 的语义、层映射和参数与它对齐。本仓库在
 `refusal/qwen38-flash-next-refusal.gguf` 保留一份原样副本；上游 projection 与 additive
-两个文件逐字节相同，因此只保留一份。
+两个文件逐字节相同，因此两种模式共用这一份。向量的许可见 [Qwen Community License 1.0](../refusal/LICENSE)，
+版本和校验值见[第三方清单](THIRD-PARTY.md#assets)。
 
 ## 开启方法
 

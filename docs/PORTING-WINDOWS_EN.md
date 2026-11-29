@@ -30,7 +30,7 @@ addendum adds no new measured results.
 - The libwebp license files are staged in `build/third-party-licenses/libwebp/`;
   `release_win.sh` copies them into the release package.
 
-Candidate API and CPU decoding test commands (run under Git Bash):
+Candidate API and CPU decoding test commands (requires source; run from the repository root in Git Bash):
 
 ```bash
 QWENOX_API_OUT=build/qwenox-webp-candidate.exe bash build_win.sh api
@@ -39,12 +39,15 @@ bash build_win.sh vision-test
 
 `vision-test` runs `--decode-only`: CPU decoding tests only, with no model needed.
 
-## VRAM Capacity (measured 2026-10-13, current)
+<a id="vram"></a>
 
-The process allocates one block of device memory at startup (the arena, capped at 95 GiB) and sub-allocates
-everything from it; whatever does not fit falls back to `hipMalloc`, which by the rules in "VRAM allocation"
-below lands in shared memory. Actual arena use (maximum offset from `QWENOX_ARENA_DEBUG=1`) in the production
-config (same environment as the tray app, MTP on, vision tower on, prefill chunk 8192):
+## VRAM Capacity (measured 2026-10-13)
+
+On this gfx1151 machine with 96 GiB of VRAM assigned in the BIOS, the process allocates one device arena at
+startup, capped at 95 GiB by default. Large allocations for weights, the KV pool, prefill workspace and vision
+tower come from that block. Allocations that do not fit fall back to `hipMalloc` and may land in shared (host)
+memory or fail. The table shows actual arena use (maximum offset from `QWENOX_ARENA_DEBUG=1`) under the tray
+app's production settings at the time: BF16 KV, MTP on except where noted, vision tower on, prefill chunk 8192.
 
 | Configuration | v2 hgn | UD-IQ4_XS + MTP | UD-IQ4_XS without MTP | w4b |
 |---|---|---|---|---|
@@ -53,15 +56,61 @@ config (same environment as the tray app, MTP on, vision tower on, prefill chunk
 | 512K pool (256K per request), 8 slots | 93.8 GiB | estimate 95.8, 66 MiB falls back | — | — |
 | YaRN 512K (512K per request), 2 slots | 93.3 GiB | 94.5 GiB | — | — |
 
-- Each extra 256K of pool costs ~9.6 GiB, each extra slot ~0.27 GiB. v2 uses the same amount with or without
-  `mtp.hgn` (the body already contains the draft head).
-- The arena reserve is estimate + 4 GiB headroom, capped at 95 GiB; at 512K only 1–3 GiB of headroom is left
-  for run-time allocations (image-heavy multimodal requests etc.). Task Manager's "Dedicated GPU memory" shows
-  the reserved block plus ~1.3 GiB.
+- A 512K pool with v2 can hold two 256K requests under native RoPE (`KV_POOL_TOKENS=524288`), or one 512K
+  request with YaRN (`MAX_CONTEXT=524288`, `ROPE_FACTOR=2`, and a 512K pool). v2 uses the same amount with or
+  without `mtp.hgn` because the main weights already include the draft head. With these settings, UD-IQ4_XS
+  with MTP uses about 1.3 GiB more than v2; use 2–4 slots at 512K. The w4b 512K configuration did not fit.
+  UD-Q4_K_XL has about 77 GiB of resident weights and would need an estimated 97 GiB even at 256K with these settings.
+- At the time, the arena reserved up to 4 GiB over the estimate, within the 95 GiB cap. At 512K that left about
+  1–3 GiB, or only about 1 GiB with v2 at eight slots. Image-heavy requests need room for runtime allocations,
+  so prefer 2–4 slots for this 512K setup. Task Manager's “Dedicated GPU memory” reflects the reserved block,
+  not the amount in use; it read roughly 1.3 GiB higher than the reservation. It showed about 88.6 GB for v2
+  at 256K with four slots, and about 95.7 GB for 512K configurations near the cap. The engine used another
+  3–4 GiB of host memory. These are historical readings.
 - Cold start (weights read into the arena): v2 ~35 s, UD-IQ4_XS ~50–60 s, w4b ~35 s.
-- Only startup footprint and one 8K request were tested; 512K was not actually filled. To rerun:
-  `bash tools/vram_footprint_win.sh` (1–2 minutes per config, stop the production service first; pick configs
-  with `CASES=`, summary in `logs/vram_footprint.txt`).
+- This run tested startup footprint and one 8K request, without filling the 512K pool. To rerun, you need the
+  source tree, a built Windows engine, the corresponding weights, and the test token files. Stop the production
+  service, then run `bash tools/vram_footprint_win.sh` from the repository root in Git Bash (1–2 minutes per
+  configuration; select cases with `CASES=`). The summary is in `logs/vram_footprint.txt`.
+
+### Slots and VRAM (measured 2026-10-14)
+
+The second run tested hgn v2 only, with the then-default prefill chunk of 6144 (about 1.7 GiB less workspace
+than 8192), MTP and the vision tower on, and `MAX_CONTEXT=262144`. “Actual use” is still arena use; the last
+two columns are Task Manager readings in GB. The chunk size differs from the first table.
+
+| Pool | Slots | Actual use | Dedicated GPU memory | Shared GPU memory |
+| --- | --- | --- | --- | --- |
+| 256K | 1 | 79.7 GiB | 85.8 | 1.9 |
+| 256K | 2 | 80.3 GiB | 86.3 | 1.9 |
+| 512K | 1 | 89.8 GiB | 95.7 | 2.1 |
+| 512K | 2 | 90.5 GiB | 95.7 | 2.5 |
+| 512K | 4 | 91.0 GiB | 95.6 | 2.5 |
+
+- Keep `KV_POOL_TOKENS` fixed when comparing slot counts. Going from one to two slots added about 0.6 GiB;
+  each further slot added about 0.27 GiB. Growing the pool from 256K to 512K added about 10 GiB (the estimate
+  from the first run was 9.6 GiB). The 512K configurations show almost the same dedicated GPU memory because
+  the reservation was already near the 95 GiB cap.
+- With a 512K pool, two concurrent 32K requests and then two concurrent 100K requests ran to completion
+  without an increase in these readings or any runtime spill into shared memory.
+- This rerun also needs the source tree, a Windows engine, weights, and test token files. Stop the production
+  service and run `bash tools/vram_conc_win.sh` in Git Bash (512K pool, 1/2/4 slots, about 5 minutes per
+  configuration), or `PARS="1 2" POOL=0 SHORT=1 bash tools/vram_conc_win.sh` (256K pool; startup and one 8K
+  request only). The summary is in `logs/vram_conc/summary.txt`. The script uses the engine's default chunk
+  size; reproducing the historical numbers requires matching the old chunk size and settings.
+
+### Choosing a configuration today
+
+Both tables are historical BF16 KV measurements, not current capacity limits. The Windows prefill default
+later changed to 8192 and `ARENA_SLACK_GB` now defaults to 2 GiB. On the first image request, the ViT reserves
+about 1.02 GiB in the arena if there is enough room. Image embeddings still need additional space, and the
+workspace may fall back to `hipMalloc` if the arena is too tight. See [vision memory admission](CONCURRENCY.md#语义).
+
+The shipped production example now uses v2, `KV_TYPE=q8`, a 1M shared pool, and four slots, still with a 256K
+per-request default. The native launcher checks the effective pool (`max(KV_POOL_TOKENS, MAX_CONTEXT)`)
+against 1M for q8 and 512K for BF16/FP16. Passing validation does not mean the configuration fits: budget for
+the weights, pool, prefill workspace and images. A 1M q8 pool with v2 is already close to the 95 GiB budget;
+try a 512K pool if memory is tight. The historical runs did not fill a 1M pool or validate every model or image workload.
 
 ## Port Results (wrapped up 2026-09-19, all measured)
 
@@ -126,14 +175,14 @@ Key implementation points (differences relative to the Linux version):
   all large device allocations (weights/KV/indices/prefill workspace) go
   into the process's very first allocation. `devarena_estimate` mirrors all
   of GpuModel's allocation formulas; reservation = estimate + slack
-  (`GDEC_ARENA_SLACK_GB`, default 4 GiB), capped at `GDEC_ARENA_CAP_GB`
+  (now `QWENOX_ARENA_SLACK_GB`, default 2 GiB), capped at `QWENOX_ARENA_CAP_GB`
   (default **95.0**, matching the measured upper bound of the 96 GiB BIOS
-  split). Windows defaults to prefill chunk 8192 (`eff_maxbatch`; Linux
-  32768): 8K is exactly one tail-free chunk, measured +5.3% (8K) / +0.7%
-  (32K) over 6144 for only ~1.7 GiB more workspace (11-26 three-way
-  controlled comparison, dev-docs/RESULT-WIN-PREFILL-FIX-20261125.md). **Do not set `GDEC_PREFILL_CHUNK=16384` at 256K** (it triggers
-  truncation + overflow fallback); with maxctx ≤ 40K, 16384 fits and PP is
-  ~6% faster (see the measurements in the verification matrix).
+  split). Windows defaults to prefill chunk 8192 (`eff_maxbatch`; the Linux
+  engine defaults to 32768): an 8K prompt fits in a single chunk with no tail.
+  In the 11-26 three-way comparison, 8192 was 5.3% faster at 8K and 0.7% faster at
+  32K than 6144, using about 1.7 GiB more workspace. The older BF16 setup did not have
+  enough headroom for chunk 16384 at long contexts; on 11-26 that setting still took ~6.9 GiB more workspace
+  than 8192. In the earlier port tests, 16384 fit at maxctx ≤ 40K and made prefill ~6% faster (see the matrix).
 - **New weight loader** (`load_arena` Windows branch): CreateFile
   (OVERLAPPED|NO_BUFFERING) + 4 threads × 4 slots × 16 MiB pinned +
   overlapped ReadFile direct reads + H2D direct upload; expert weights also

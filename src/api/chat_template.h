@@ -1,5 +1,5 @@
-// chat_template.h — C++17 port of the model's chat template
-// (chat_template.jinja, Apache-2.0).
+// chat_template.h — 模型 chat_template.jinja 的 C++17 移植。
+// Qwen 原模板与 froggeric 改动的出处及许可证据见 docs/THIRD-PARTY.md。
 //
 // Hand-ported against public Jinja2 semantics and verified byte-exact
 // against jinja2 3.1.6 (tools/template_ab.py). Jinja behaviors that

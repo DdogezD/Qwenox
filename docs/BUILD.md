@@ -232,7 +232,7 @@ WebP 是必选的源码静态构建依赖，源码与缓存均在 `build/deps/`�
 1.2G）。**产物自包含：`build/` 拷到任何同架构 Windows 机器即用，无需安装
 ROCm/TheRock，也不设 HIP_PATH/ROCM_PATH**（断根实测见 PORTING-WINDOWS.md）。
 GPU 需在 BIOS 划分 96 GiB 显存（引擎可用约 95 GiB；v2 权重 256K 上下文实测用 82.6 GiB，
-512K 页池用 92–94 GiB，见 README「Windows」一节）。`start_win.exe` / `start_win.sh` 与 Linux 启动器共用根目录
+512K 页池用 92–94 GiB，见 [Windows 显存实测](PORTING-WINDOWS.md#vram)）。`start_win.exe` / `start_win.sh` 与 Linux 启动器共用根目录
 `service.conf`（模型路径、端口、上下文窗口等都在里面改，环境变量可临时覆盖）。
 
 ## 可选工具与常见编译问题

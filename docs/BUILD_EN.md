@@ -271,7 +271,8 @@ same architecture and it runs — no need to install ROCm/TheRock, and no
 HIP_PATH/ROCM_PATH is set** (see PORTING-WINDOWS_EN.md for de-rooted
 real-world testing). Partition 96 GiB of VRAM for the GPU in BIOS (the engine can
 use about 95 GiB; v2 weights with a 256K context measured 82.6 GiB, a 512K
-pool 92–94 GiB; see the "Windows" section of README_EN). `start_win.exe` / `start_win.sh` share the root `service.conf` with
+pool 92–94 GiB; see [Windows VRAM measurements](PORTING-WINDOWS_EN.md#vram)).
+`start_win.exe` / `start_win.sh` share the root `service.conf` with
 the Linux launchers (model paths, ports, context window, etc. are all edited
 there; environment variables can override temporarily).
 

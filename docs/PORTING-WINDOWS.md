@@ -24,7 +24,7 @@
   这些工具不是新增运行期依赖。
 - libwebp 许可证位于 `build/third-party-licenses/libwebp/`，`release_win.sh` 随包复制。
 
-候选 API 与 CPU 解码测试入口（在 Git Bash 下运行）：
+候选 API 与 CPU 解码测试入口（需源码，在仓库根目录用 Git Bash 运行）：
 
 ```bash
 QWENOX_API_OUT=build/qwenox-webp-candidate.exe bash build_win.sh api
@@ -33,11 +33,14 @@ bash build_win.sh vision-test
 
 `vision-test` 执行 `--decode-only`，只做 CPU 解码测试，无需模型。
 
-## 显存容量（2026-10-13 实测，现行）
+<a id="vram"></a>
 
-进程启动时一次性申请一整块显存（arena，上限 95 GiB），之后所有设备内存都在里面子分配；放不下的部分
-回退 `hipMalloc`，按下文"显存分配"的规则会落到共享内存。生产配置（托盘程序同款环境变量，MTP 开、
-视觉塔开、prefill chunk 8192）下 arena 的实际用量（`QWENOX_ARENA_DEBUG=1` 的最大偏移）：
+## 显存容量（2026-10-13 实测）
+
+在这台 BIOS 划分 96 GiB 显存的 gfx1151 机器上，进程启动时一次性申请一整块 arena，默认封顶 95 GiB。
+权重、KV 页池、prefill 工作区和视觉塔等大额分配都从中划出；放不下的分配会回退 `hipMalloc`，可能落到
+共享内存（主机 RAM）或失败。下表是当时托盘生产组合（BF16 KV、MTP 开，表中另有无 MTP 对照、视觉塔开、
+prefill chunk 8192）的实际 arena 用量（`QWENOX_ARENA_DEBUG=1` 的最大偏移）：
 
 | 配置 | v2 hgn | UD-IQ4_XS + MTP | UD-IQ4_XS 无 MTP | w4b |
 |---|---|---|---|---|
@@ -46,12 +49,52 @@ bash build_win.sh vision-test
 | 512K 页池（单条 256K），8 路 | 93.8 GiB | 估算 95.8，66 MiB 回退 | — | — |
 | YaRN 512K（单条 512K），2 路 | 93.3 GiB | 94.5 GiB | — | — |
 
-- 页池每多 256K 约 +9.6 GiB，每多一路约 +0.27 GiB。v2 带不带 `mtp.hgn` 用量相同（主体自带草稿头）。
-- arena 预留 = 估算 + 4 GiB 余量，封顶 95 GiB；512K 配置下余量只剩 1–3 GiB，运行期的额外分配（图片多的
-  多模态请求等）要从这里出。任务管理器"专用 GPU 内存"显示的是预留块再加约 1.3 GiB。
+- v2 的 512K 页池可以是原生 RoPE 下两条各 256K（`KV_POOL_TOKENS=524288`），也可以是 YaRN 下单条
+  512K（`MAX_CONTEXT=524288`、`ROPE_FACTOR=2`，并将总池设为 512K）。v2 带不带 `mtp.hgn` 用量相同
+  （主体自带草稿头）。同组设置下，带 MTP 的 UD-IQ4_XS 比 v2 多约 1.3 GiB，512K 池宜用 2–4 路；
+  w4b 的 512K 组合放不下。UD-Q4_K_XL 常驻约 77 GiB，按这组设置估算 256K 也要约 97 GiB，超出预算。
+- 当时 arena 按估算额外预留最多 4 GiB，封顶 95 GiB。512K 下只剩约 1–3 GiB，v2 的 8 路配置仅约 1 GiB；
+  图片多时还要留出运行期分配空间，在这组 512K 配置下建议 2–4 路。任务管理器的“专用 GPU 内存”
+  反映的是预留块而不是实际用量，实测还会多约 1.3 GiB。v2 的 256K／4 路约显示 88.6 GB，接近上限的
+  512K 组合约显示 95.7 GB；引擎另占约 3–4 GiB 主机内存。这些都是当时的读数。
 - 冷启动（权重读进 arena）：v2 约 35 s，UD-IQ4_XS 约 50–60 s，w4b 约 35 s。
-- 以上只测了启动占用和一条 8K 请求，没有把 512K 实际填满。复跑：`bash tools/vram_footprint_win.sh`（每个配置约
-  1–2 分钟，需先停掉生产服务；`CASES=` 选配置，汇总在 `logs/vram_footprint.txt`）。
+- 这组只测了启动占用和一条 8K 请求，未把 512K 填满。复测需源码、已构建的 Windows 引擎、对应权重及
+  测试 token 文件。先停生产服务，在仓库根目录用 Git Bash 运行 `bash tools/vram_footprint_win.sh`（每个配置约
+  1–2 分钟，`CASES=` 选配置），汇总在 `logs/vram_footprint.txt`。
+
+### 并发路数与显存（2026-10-14 实测）
+
+第二组只测 hgn v2，使用当时默认的 prefill chunk 6144（工作区比 8192 约少 1.7 GiB），MTP 和视觉塔均开，
+`MAX_CONTEXT=262144`。“实际用量”仍是 arena 内用量，另两列是任务管理器读数（GB），不要与首表当成同一配置比较。
+
+| 页池 | 路数 | 实际用量 | 专用 GPU 内存 | 共享 GPU 内存 |
+| --- | --- | --- | --- | --- |
+| 256K | 1 | 79.7 GiB | 85.8 | 1.9 |
+| 256K | 2 | 80.3 GiB | 86.3 | 1.9 |
+| 512K | 1 | 89.8 GiB | 95.7 | 2.1 |
+| 512K | 2 | 90.5 GiB | 95.7 | 2.5 |
+| 512K | 4 | 91.0 GiB | 95.6 | 2.5 |
+
+- 比较路数时固定 `KV_POOL_TOKENS`：1 路增到 2 路约多 0.6 GiB，之后每路约多 0.27 GiB；页池从 256K 到
+  512K 则约多 10 GiB（首组估算约 9.6 GiB）。512K 时各路数的“专用 GPU 内存”读数几乎相同，因为启动预留
+  都已接近 95 GiB 上限。
+- 512K 页池下先双路跑 32K，再双路跑 100K，运行至完成时未见上述读数增长，也未见运行期分配溢出到共享内存。
+- 复测同样需要源码、Windows 引擎、权重和测试 token 文件。停生产服务后在 Git Bash 运行
+  `bash tools/vram_conc_win.sh`（默认 512K 池、1/2/4 路，约 5 分钟每组）；或运行
+  `PARS="1 2" POOL=0 SHORT=1 bash tools/vram_conc_win.sh`（256K 池，只测启动和一条 8K）。汇总在
+  `logs/vram_conc/summary.txt`。脚本用所运行引擎的默认分段；复现旧表需匹配当时的分段和配置。
+
+### 当前配置怎么选
+
+两张表是 BF16 KV 的历史测量，不是今天的容量上限。后续 Windows 默认 prefill chunk 改为 8192，arena 的
+`ARENA_SLACK_GB` 默认改为 2 GiB。Windows 首张图到来时，如余量足够，ViT 会在 arena 中预留约 1.02 GiB；
+图片 embedding 等仍需额外空间。余量不足时工作区可能退回 `hipMalloc`，具体见
+[并发的视觉显存准入](CONCURRENCY.md#语义)。
+
+随附生产样例现用 v2、`KV_TYPE=q8`、1M 共享池和 4 路，单条仍默认 256K。原生启动器对有效页池
+（`max(KV_POOL_TOKENS, MAX_CONTEXT)`）的配置上限是 q8 1M、BF16/FP16 512K。通过校验不代表一定能放下：
+还要核算权重、页池、prefill 工作区和图片余量；v2 的 1M q8 组合已接近 95 GiB 预算，吃紧先降到 512K。
+以上历史实测并未填满 1M，也不证明所有权重和图片负载都能用该配置。
 
 ## 移植结果（2026-09-19 收尾，全部实测）
 
@@ -107,13 +150,12 @@ OpenAI 接口）。Git Bash 下 `start_win.sh` 与 Linux `start.sh` 并列。
 - **单 arena 内存架构**：`g_devarena` + `dalloc_arena`（bump 分配，溢出回退
   hipMalloc 并告警一次），所有大额 device 内存（权重/KV/索引/prefill 工作区）
   装进进程第一笔分配。`devarena_estimate` 镜像 GpuModel 全部分配公式，
-  预留 = 估算 + slack（`GDEC_ARENA_SLACK_GB`，默认 4 GiB），封顶
-  `GDEC_ARENA_CAP_GB`（默认 **95.0**，对应 96 GiB BIOS 划分的实测上限）。
-  Windows 默认 prefill chunk 8192（`eff_maxbatch`；Linux 32768）：8K 单块无尾块，
-  实测比 6144 快 +5.3%（8K）/+0.7%（32K），工作区仅多 ~1.7 GiB（11-26 三档
-  受控对比，dev-docs/RESULT-WIN-PREFILL-FIX-20261125.md 补记4）。
-  **256K 下不要设 `GDEC_PREFILL_CHUNK=16384`**（会触发截断 + 溢出回退）；
-  maxctx ≤ 40K 时 16384 放得下且 PP 快 ~6%（见验证矩阵实测）。
+  预留 = 估算 + slack（现为 `QWENOX_ARENA_SLACK_GB`，默认 2 GiB），封顶
+  `QWENOX_ARENA_CAP_GB`（默认 **95.0**，对应 96 GiB BIOS 划分的实测上限）。
+  Windows 默认 prefill chunk 8192（`eff_maxbatch`；Linux 引擎默认 32768）：8K 单块无尾块，
+  在 11-26 的三档对比中，比 6144 快 5.3%（8K）和 0.7%（32K），工作区多约 1.7 GiB。
+  旧 BF16 配置的显存预算不适合把长上下文的分段拉到 16384；11-26 实测中这档比 8192
+  仍多占约 6.9 GiB 工作区。早期移植测试在 maxctx ≤ 40K 时放得下 16384，且 PP 快 ~6%（见验证矩阵）。
 - **新权重加载器**（`load_arena` Windows 分支）：CreateFile
   （OVERLAPPED|NO_BUFFERING）+ 4 线程 × 4 槽 × 16 MiB pinned + overlapped
   ReadFile 直读 + H2D 直灌，专家权重同样进 arena。实测 **68 GiB / ~9 分钟，

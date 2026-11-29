@@ -12,3 +12,6 @@
 *.bat   text eol=crlf
 # 补丁按原样保存（git apply 要求与目标文件换行一致，仓库内是 LF）
 *.patch text eol=lf
+# 第三方许可保留上游字节，包括原换行和空白。
+/docs/third-party-licenses/** -text -whitespace
+/refusal/LICENSE -text -whitespace

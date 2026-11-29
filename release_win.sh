@@ -188,10 +188,13 @@ for f in start_win.exe launcher_settings.exe settings_win.exe qwenox-settings.ex
     [[ -e "$f" ]] || die "缺少根目录文件：$f"
     cp -a "$f" "$OUT/"
 done
-[[ -d docs ]] && cp -a docs "$OUT/"
+[[ -s docs/THIRD-PARTY.md && -d docs/third-party-licenses ]] || die "缺少第三方清单或许可目录"
+cp -a docs "$OUT/"
 [[ -d media ]] && cp -a media "$OUT/"
-# 控制向量（refusal）：发行包默认附带，CVEC 开箱可用（见 docs/CVEC.md）。
-[[ -f refusal/qwen38-flash-next-refusal.gguf ]] || die "缺少 refusal/qwen38-flash-next-refusal.gguf"
+# 控制向量与 CI 词表共用随包附带的 Qwen 许可（见 docs/THIRD-PARTY.md）。
+for f in refusal/qwen38-flash-next-refusal.gguf refusal/LICENSE; do
+    [[ -s "$f" ]] || die "缺少或为空：$f"
+done
 cp -a refusal "$OUT/"
 
 cp -a "$TOK_DIR/tokenizer.json" "$OUT/data/tokenizer/"
@@ -219,23 +222,17 @@ cat > "$OUT/models/README.txt" <<'EOF'
 模型权重目录（发行包不含权重，需要自行放入）
 ==============================================
 
-默认使用 hgn v2（service.conf 末尾 "# start_win: weights=v2"）。
-把下列文件放到本目录（models\）下：
+首次使用建议选 hgn v2，把下列文件放到本目录（models\）下：
 
-  qwen38-flash-next-v2.hgn          主模型（62.1 GiB）
-  qwen38-flash-next-ngram.hgn       PLE n-gram 表（47.7 GiB，常驻磁盘按需读取）
-  qwen38-flash-next-mtp.hgn         8-bit MTP 草稿头
-  qwen38-flash-next-vision.hgn      视觉塔；纯文本服务可删，并把
-                                    service.conf 的 VISION_FILE 置空
-  tokenizer\tokenizer.json          词表（hgn 与 GGUF 共用）
+  qwen38-flash-next-v2.hgn          主模型（62.1 GiB，内嵌 8-bit MTP 草稿头）
+  qwen38-flash-next-ngram.hgn       PLE n-gram 表（47.7 GiB，留在磁盘按需读取）
+  qwen38-flash-next-vision.hgn      视觉塔（可选；纯文本可将 VISION_FILE 留空）
 
-如果使用 GGUF（Windows 只支持 UD-IQ4_XS）：
-  在控制台 #/engine 页把权重切到 GGUF，并按 README.md「支持的权重」一节
-  下载 3 个分片、MTP sidecar 和视觉塔；路径写在 service.conf 的 GGUF_FILE /
-  GGUF_MTP_FILE / GGUF_VISION_FILE。
+不需要另下 hgn v2 的草稿头。词表可用包内的 data\tokenizer\tokenizer.json。
+使用已实测的 GGUF UD-IQ4_XS 时，下载同一版本的全部分片，按需下载草稿头和视觉塔。
 
-下载命令、文件校验和更多说明见根目录 README.md「支持的权重」。
-缺少文件时托盘/启动器会列出具体缺哪一项，不会带着半套权重启动。
+下载命令和 service.conf 路径示例见包根目录的 docs/MODELS.md。
+用 start_win.exe 打开网页启动器，选择权重并启动，步骤见 docs/QUICKSTART.md。
 EOF
 
 # ---- PDB 调试符号（默认随包；--no-symbols 排除） ---------------------------
@@ -357,11 +354,11 @@ SHA256SUMS.txt            包内主要文件的校验和
 
 快速开始
 --------
-1. 把 hgn v2 权重与 tokenizer 放进 models\（文件名见 models\README.txt，
-   或按 README.md「支持的权重」一节下载）。
-2. 双击 start_win.exe：浏览器打开启动器网页，确认权重路径与参数后点
-   「保存并启动」；之后可随时在该页停止。控制台地址启动后显示在页面上。
+1. 按 docs/MODELS.md 下载权重并确认路径，词表已随包分发。
+2. 双击 start_win.exe，打开 http://127.0.0.1:8729 的网页启动器，
+   确认权重路径与参数后保存并启动；之后可随时在该页停止。
 3. API 基址 http://127.0.0.1:8731/v1，控制台 http://127.0.0.1:8731/。
+   详细步骤见 docs/QUICKSTART.md。
 
 硬件前提：BIOS 为 GPU 划分 96 GiB 显存。参考占用：512K 页池（524288）+
 2 路并发实测约 92 GiB；其它组合按每 256K 约 9.4 GiB、每路约 0.27 GiB 估算。
@@ -371,7 +368,7 @@ SHA256SUMS.txt            包内主要文件的校验和
 - $PREVIEW_LINE
 - $PDB_LINE
 - MOE_A4 只影响 prefill（prompt/长输入），生成阶段不经过该路径；
-  精度取舍与实测数字见 README.md「prefill 4-bit 加速」一节。
+  精度取舍与实测数字见 docs/BENCHMARK.md 的「Prefill 4-bit 加速」一节。
 EOF
 
 # ---- 校验和 -----------------------------------------------------------------

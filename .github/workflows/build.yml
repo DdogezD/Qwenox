@@ -232,18 +232,20 @@ jobs:
           cp -a tools "$out/tools"
           cp -a data/qsa-oracle "$out/data/"
           cp -a data/tokenizer "$out/data/"
-          if [ -d docs ]; then cp -a docs "$out/docs"; fi
+          test -s docs/THIRD-PARTY.md && test -d docs/third-party-licenses || { echo '缺少第三方清单或许可目录' >&2; exit 1; }
+          cp -a docs "$out/docs"
           if [ -d media ]; then cp -a media "$out/media"; fi
-          # 控制向量（refusal）：发行包默认附带，CVEC 开箱可用。
+          # 控制向量与 CI 词表共用随包附带的 Qwen 许可。
+          test -s refusal/LICENSE || { echo '缺少或为空：refusal/LICENSE' >&2; exit 1; }
           cp -a refusal "$out/"
           cat > "$out/models/README.txt" <<'EOF'
           模型权重目录（发行包不含权重）
           ================================
 
-          按 README.md「支持的权重」把 hgn 或 GGUF 文件放进本目录，
-          再按 QUICKSTART.md 修改 service.conf 的路径。
-          纯文本服务可以不下载视觉塔；bench 的 token 输入已随包放在
-          data/qsa-oracle/。
+          下载命令和 service.conf 路径示例见包根目录的 docs/MODELS.md。
+          启动步骤见 docs/QUICKSTART.md。hgn v2 已内嵌 MTP 草稿头，
+          不另下草稿文件；纯文本服务可以不下载视觉塔。
+          发行包自带词表 data/tokenizer/tokenizer.json 和基准输入 data/qsa-oracle/。
           EOF
           cat > "$out/BUILD-INFO.txt" <<EOF
           version: ${ver}
